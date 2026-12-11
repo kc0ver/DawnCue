@@ -2,19 +2,25 @@
 
 DawnCue 是为水月雨破晓二式（MOONDROP DAWN PRO 2）制作的 Windows 托盘应用。插入设备时，桌面角落会滑入一张设备卡片，显示缓慢旋转的机身模型。
 
-![DawnCue 设备卡片，显示破晓二式模型和黑色「已连接」状态](docs/connection-card.png)
+![DawnCue 浅色设备卡片](docs/connection-card.png) ![DawnCue 深色设备卡片](docs/dark-card.png)
+
+## v1.1.0 更新
+
+- 卡片和模型动画跟随 Windows 的应用浅色或深色设置，卡片打开时也可切换。
+- 点击卡片可取消自动收起，点击右上角 **×** 关闭。
+- 略微加深机身侧面刻字，弹窗动画、网页预览和 GLB 模型均已更新。
 
 ## 使用
 
-1. 从 [DawnCue 1.0.0 发布页](https://github.com/kc0ver/DawnCue/releases/tag/v1.0.0) 下载 `DawnCue-v1.0.0-windows-x64.zip`，解压到固定目录。
+1. 从 [DawnCue v1.1.0 发布页](https://github.com/kc0ver/DawnCue/releases/tag/v1.1.0) 下载 `DawnCue-v1.1.0-windows-x64.zip`，解压到固定目录。
 2. 双击 `DawnConnect.exe`。打开后会出现预览，随后程序留在任务栏托盘。
 3. 插入破晓二式即可触发卡片。如果设备在程序启动前已经接好，可以重新插入一次，或右键托盘图标选择 **弹窗预览**。
 
-托盘菜单可切换到任意屏幕角落、开启 **登录时自动启动** 或退出程序。连接提示约 10 秒后收起，也可以点击右上角关闭。预览停留更久，可以看完模型的整圈旋转。
+托盘菜单可切换到任意屏幕角落、开启 **登录时自动启动** 或退出程序。连接提示默认约 10 秒后收起，托盘预览停留更久，可以看完模型的整圈旋转。
 
-运行文件包括 `DawnConnect.exe`、`dawn-turntable.mp4` 和 `dawn-turntable-poster.png`，它们应保存在同一目录。
+运行时，`DawnConnect.exe` 与包内的 `dawn-turntable*` 视频和首帧图应保存在同一目录。
 
-## 1.0 支持范围
+## 支持范围
 
 - 在 Windows 11 x64 上验证，设备识别使用破晓二式的 USB 硬件 ID `VID_35D8&PID_011D`。
 - 卡片沿所选的屏幕边缘缓入缓出。旋转从刻字面开始，使用提前加载的 18 秒预录视频。
@@ -26,7 +32,7 @@ DawnCue 是为水月雨破晓二式（MOONDROP DAWN PRO 2）制作的 Windows �
 
 ```powershell
 & '.\设备弹窗\Build.ps1' -OutputDirectory (Join-Path $PWD 'out')
-Copy-Item -LiteralPath '.\设备弹窗\dawn-turntable.mp4', '.\设备弹窗\dawn-turntable-poster.png' -Destination '.\out'
+Copy-Item -Path '.\设备弹窗\dawn-turntable*' -Destination '.\out'
 & '.\out\DawnConnect.exe'
 ```
 

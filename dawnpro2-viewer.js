@@ -77,7 +77,7 @@
       if (host > .5 && world.x < -10.1 && shellNormal.x < -.45 && grain > .5) {
         vec2 uv = vec2((14.5 - world.z) / 28.0, .5 + world.y / 5.2);
         if (all(greaterThan(uv, vec2(0.))) && all(lessThan(uv, vec2(1.)))) {
-          lit *= 1. - texture2D(engraving, uv).a * .68;
+          lit *= 1. - texture2D(engraving, uv).a * .75;
         }
       }
       vec3 tone = lit / (.71 + lit);

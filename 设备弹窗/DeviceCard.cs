@@ -23,9 +23,13 @@ internal sealed class DeviceCard : Window
     private const double MediaHeight = 205;
     private const double CropTop = 54;
     private const double VisibleMediaHeight = 124;
-    private static readonly Color White = Color.FromRgb(252, 253, 255);
-    private static readonly Color Ink = Color.FromRgb(29, 37, 47);
-    private static readonly Color Secondary = Color.FromRgb(99, 111, 127);
+    private const string SurfaceBrush = "Cue.Surface";
+    private const string OutlineBrush = "Cue.Outline";
+    private const string TitleBrush = "Cue.Title";
+    private const string SecondaryBrush = "Cue.Secondary";
+    private const string StatusBrush = "Cue.Status";
+    private const string ButtonBrush = "Cue.Button";
+    private const string HoverBrush = "Cue.Hover";
     private readonly Image poster;
     private readonly TurntablePlayback playback;
     private readonly DispatcherTimer slideTicker;
@@ -52,6 +56,8 @@ internal sealed class DeviceCard : Window
     private double slideElapsed;
     private Int32Rect lastWindowRegion;
     private int lastNativeWidth;
+    private bool? darkTheme;
+    internal bool IsPinned { get; private set; }
 
     internal DeviceCard(bool preview, string corner, bool keepStill = false, TurntablePlayback playback = null)
     {
@@ -66,7 +72,7 @@ internal sealed class DeviceCard : Window
         WindowStyle = WindowStyle.None;
         WindowStartupLocation = WindowStartupLocation.Manual;
         ResizeMode = ResizeMode.NoResize;
-        Background = new SolidColorBrush(White);
+        SetResourceReference(BackgroundProperty, SurfaceBrush);
         ShowActivated = false;
         ShowInTaskbar = false;
         Topmost = true;
@@ -74,19 +80,20 @@ internal sealed class DeviceCard : Window
         FontFamily = new FontFamily("Microsoft YaHei UI, Segoe UI");
         AutomationProperties.SetName(this, preview ? "破晓二式弹窗预览" : "破晓二式已连接");
         var root = new Grid();
-        Content = new Border
+        var surface = new Border
         {
-            Background = new SolidColorBrush(White),
-            BorderBrush = Brush(231, 235, 241),
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(CornerRadius),
             Child = root,
         };
+        surface.SetResourceReference(Border.BackgroundProperty, SurfaceBrush);
+        surface.SetResourceReference(Border.BorderBrushProperty, OutlineBrush);
+        Content = surface;
 
-        var title = Label("破晓二式", 26, Ink, FontWeights.SemiBold);
+        var title = Label("破晓二式", 26, TitleBrush, FontWeights.SemiBold);
         title.Margin = new Thickness(0, 19, 0, 0);
         root.Children.Add(title);
-        var subtitle = Label("MOONDROP DAWN PRO 2", 11, Secondary, FontWeights.SemiBold);
+        var subtitle = Label("MOONDROP DAWN PRO 2", 11, SecondaryBrush, FontWeights.SemiBold);
         subtitle.Margin = new Thickness(0, 56, 0, 0);
         root.Children.Add(subtitle);
 
@@ -106,7 +113,6 @@ internal sealed class DeviceCard : Window
         {
             Width = stage.Width,
             Height = MediaHeight,
-            Source = LoadPoster(),
             Stretch = Stretch.Fill,
             IsHitTestVisible = false,
         };
@@ -129,26 +135,28 @@ internal sealed class DeviceCard : Window
         media.Children.Add(poster);
         root.Children.Add(stage);
 
-        root.Children.Add(new TextBlock
+        var status = new TextBlock
         {
             Text = "已连接",
             FontSize = 13,
             FontWeight = FontWeights.SemiBold,
-            Foreground = Brushes.Black,
             VerticalAlignment = VerticalAlignment.Bottom,
             HorizontalAlignment = HorizontalAlignment.Center,
             Margin = new Thickness(0, 0, 0, 25),
-        });
+        };
+        status.SetResourceReference(TextBlock.ForegroundProperty, StatusBrush);
+        root.Children.Add(status);
 
         var close = new Button
         {
             Content = "×", FontSize = 21, Padding = new Thickness(0, 0, 0, 3),
             Width = 29, Height = 29, Focusable = false, Cursor = Cursors.Hand,
-            Foreground = new SolidColorBrush(Secondary), Background = Brush(237, 241, 246),
             BorderThickness = new Thickness(0), Margin = new Thickness(0, 13, 13, 0),
             VerticalAlignment = VerticalAlignment.Top, HorizontalAlignment = HorizontalAlignment.Right,
             Template = RoundedButtonTemplate(),
         };
+        close.SetResourceReference(Control.ForegroundProperty, SecondaryBrush);
+        close.SetResourceReference(Control.BackgroundProperty, ButtonBrush);
         AutomationProperties.SetName(close, "关闭设备卡片");
         close.Click += delegate { Close(); };
         root.Children.Add(close);
@@ -168,14 +176,15 @@ internal sealed class DeviceCard : Window
             reveal.Stop();
         };
         dismiss = new DispatcherTimer { Interval = TimeSpan.FromSeconds(preview ? 22 : 10) };
-        dismiss.Tick += delegate { Close(); };
+        dismiss.Tick += delegate { if (!IsPinned) Close(); };
+        AddHandler(Mouse.PreviewMouseDownEvent, new MouseButtonEventHandler(KeepOpen), true);
         Loaded += delegate
         {
             if (animate) Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
             {
                 if (IsVisible && !leaving) BeginSlide();
             }));
-            dismiss.Start();
+            if (!IsPinned) dismiss.Start();
         };
         Closed += delegate
         {
@@ -187,9 +196,34 @@ internal sealed class DeviceCard : Window
         SourceInitialized += delegate
         {
             source = HwndSource.FromHwnd(new WindowInteropHelper(this).Handle);
-            if (source != null) source.AddHook(ApplyDpiChange);
+            if (source != null) source.AddHook(OnWindowMessage);
             Place();
         };
+        ApplyTheme(SystemTheme.IsDark());
+    }
+
+    private void KeepOpen(object sender, MouseButtonEventArgs args)
+    {
+        IsPinned = true;
+        dismiss.Stop();
+    }
+
+    internal void ApplyTheme(bool dark)
+    {
+        if (leaving || darkTheme == dark) return;
+        darkTheme = dark;
+        Resources[SurfaceBrush] = dark ? Brush(28, 30, 36) : Brush(252, 253, 255);
+        Resources[OutlineBrush] = dark ? Brush(55, 58, 68) : Brush(231, 235, 241);
+        Resources[TitleBrush] = dark ? Brush(244, 246, 250) : Brush(29, 37, 47);
+        Resources[SecondaryBrush] = dark ? Brush(181, 190, 204) : Brush(99, 111, 127);
+        Resources[StatusBrush] = dark ? Brush(244, 246, 250) : Brushes.Black;
+        Resources[ButtonBrush] = dark ? Brush(47, 52, 62) : Brush(237, 241, 246);
+        Resources[HoverBrush] = dark ? Brush(61, 69, 82) : Brush(220, 229, 237);
+        poster.Source = LoadPoster(dark);
+        poster.Visibility = Visibility.Visible;
+        if (playback == null) return;
+        playback.Prepare(dark);
+        if (settled) reveal.Start();
     }
 
     private static SolidColorBrush Brush(byte r, byte g, byte b)
@@ -197,15 +231,16 @@ internal sealed class DeviceCard : Window
         return new SolidColorBrush(Color.FromRgb(r, g, b));
     }
 
-    private static TextBlock Label(string text, double size, Color color, FontWeight weight)
+    private static TextBlock Label(string text, double size, string foreground, FontWeight weight)
     {
-        return new TextBlock
+        var label = new TextBlock
         {
             Text = text, FontSize = size, FontWeight = weight,
-            Foreground = new SolidColorBrush(color),
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Top,
         };
+        label.SetResourceReference(TextBlock.ForegroundProperty, foreground);
+        return label;
     }
 
     private static ControlTemplate RoundedButtonTemplate()
@@ -222,7 +257,7 @@ internal sealed class DeviceCard : Window
         presenter.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
         border.AppendChild(presenter);
         var hover = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
-        hover.Setters.Add(new Setter(Border.BackgroundProperty, Brush(220, 229, 237), "Round"));
+        hover.Setters.Add(new Setter(Border.BackgroundProperty, new DynamicResourceExtension(HoverBrush), "Round"));
         template.VisualTree = border;
         template.Triggers.Add(hover);
         return template;
@@ -256,11 +291,13 @@ internal sealed class DeviceCard : Window
         return false;
     }
 
-    private IntPtr ApplyDpiChange(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
+    private IntPtr OnWindowMessage(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
         const int DpiChanged = 0x02E0;
         if (message == DpiChanged)
             Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(ShapeWindow));
+        else if (message == SystemTheme.SettingChanged)
+            Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() => ApplyTheme(SystemTheme.IsDark())));
         return IntPtr.Zero;
     }
 
@@ -399,9 +436,10 @@ internal sealed class DeviceCard : Window
         return progress * progress * progress * (10 + progress * (-15 + 6 * progress));
     }
 
-    private static BitmapSource LoadPoster()
+    private static BitmapSource LoadPoster(bool dark)
     {
-        var path = System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "dawn-turntable-poster.png");
+        string name = dark ? "dawn-turntable-poster-dark.png" : "dawn-turntable-poster.png";
+        var path = System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, name);
         var image = new BitmapImage();
         using (var stream = File.OpenRead(path))
         {

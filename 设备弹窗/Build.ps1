@@ -8,7 +8,7 @@ $References = @(
     'WPF\WindowsBase.dll', 'WPF\PresentationCore.dll', 'WPF\PresentationFramework.dll',
     'WPF\UIAutomationTypes.dll', 'WPF\UIAutomationProvider.dll'
 ) | ForEach-Object { '/reference:' + (Join-Path $Framework $_) }
-$Inputs = @('AssemblyInfo.cs','DawnConnect.cs','DeviceCard.cs','TurntablePlayback.cs','UsbMonitor.cs') | ForEach-Object { Join-Path $PSScriptRoot $_ }
+$Inputs = @('AssemblyInfo.cs','DawnConnect.cs','DeviceCard.cs','SystemTheme.cs','TurntablePlayback.cs','UsbMonitor.cs') | ForEach-Object { Join-Path $PSScriptRoot $_ }
 New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
 & $Compiler /nologo /target:winexe /platform:anycpu /optimize+ /utf8output ("/out:" + (Join-Path $OutputDirectory 'DawnConnect.exe')) ("/win32icon:" + (Join-Path $PSScriptRoot 'dawn-connect.ico')) @References @Inputs
 if ($LASTEXITCODE -ne 0) { throw "设备弹窗编译失败，返回码 $LASTEXITCODE。" }

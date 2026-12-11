@@ -100,7 +100,7 @@ internal static class DawnConnect
         var app = new Application { ShutdownMode = ShutdownMode.OnLastWindowClose };
         using (var playback = new TurntablePlayback())
         {
-            if (SystemParameters.ClientAreaAnimation) playback.Prepare();
+            if (SystemParameters.ClientAreaAnimation) playback.Prepare(SystemTheme.IsDark());
             app.Run(new DeviceCard(true, ReadCorner(), playback: playback));
         }
     }
@@ -249,15 +249,16 @@ internal static class DawnConnect
             });
             changeWindow.AddHook(OnNativeMessage);
             poll = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1500) };
-            poll.Tick += delegate { Scan(); };
+            poll.Tick += delegate { RefreshTheme(); Scan(); };
             poll.Start();
             app.Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(Scan));
-            if (SystemParameters.ClientAreaAnimation)
-                app.Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(playback.Prepare));
+            app.Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(RefreshTheme));
         }
 
         private IntPtr OnNativeMessage(IntPtr hwnd, int message, IntPtr kind, IntPtr data, ref bool handled)
         {
+            if (message == SystemTheme.SettingChanged)
+                app.Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(RefreshTheme));
             if (message != 0x0219) return IntPtr.Zero;
             long reason = kind.ToInt64();
             if (reason == 7 || reason == 0x8000 || reason == 0x8004)
@@ -267,6 +268,14 @@ internal static class DawnConnect
                 debounce.Start();
             }
             return IntPtr.Zero;
+        }
+
+        private void RefreshTheme()
+        {
+            if (exiting) return;
+            bool dark = SystemTheme.IsDark();
+            if (current != null) current.ApplyTheme(dark);
+            else if (SystemParameters.ClientAreaAnimation) playback.Prepare(dark);
         }
 
         private async void Scan()
@@ -287,6 +296,7 @@ internal static class DawnConnect
             if (exiting) return;
             if (current != null)
             {
+                if (current.IsPinned && !preview) return;
                 pendingPreview = preview;
                 current.Close();
                 return;
