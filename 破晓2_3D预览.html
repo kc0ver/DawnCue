@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>破晓二式 · 3D 外观还原</title>
+<style>
+  :root { color-scheme: dark; font: 15px/1.55 "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+    background: #11151a; color: #eef0f3; --muted: #adb7c1; --line: #313940; --accent: #e4c591; }
+  * { box-sizing: border-box; }
+  body { margin: 0; }
+  button, a { font: inherit; }
+  button { color: inherit; cursor: pointer; }
+  button:focus-visible, a:focus-visible, canvas:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+  header { display: flex; justify-content: space-between; align-items: end; gap: 16px;
+    padding: 26px 0 20px; border-bottom: 1px solid var(--line); }
+  h1 { margin: 1px 0 0; font-size: clamp(24px, 4vw, 37px); line-height: 1.22; font-weight: 620; letter-spacing: .02em; }
+  .subtitle { color: var(--muted); font-size: 12px; letter-spacing: .145em; margin: 0; }
+  .header-note { margin: 0 0 3px; color: var(--muted); font-size: 13px; }
+  main { max-width: 1440px; margin: auto; padding: 0 clamp(16px, 3.3vw, 48px) 25px; }
+  .workspace { display: grid; grid-template-columns: minmax(0,1fr) 257px; margin-top: 20px;
+    min-height: 535px; border: 1px solid var(--line); border-radius: 15px; overflow: hidden; }
+  .stage { position: relative; isolation: isolate; min-width: 0; overflow: hidden; min-height: 535px;
+    background: radial-gradient(ellipse at 45% 39%, #555f69 0, #353e47 37%, #1b222a 74%, #151a21 100%); }
+  .stage[data-light="light"] { background: radial-gradient(ellipse at 32% 36%, #454d55, #29333d 58%, #18222d 100%); }
+  #model { position: absolute; width: 100%; height: 100%; left: 0; top: 0; touch-action: none; cursor: grab; }
+  #model.dragging { cursor: grabbing; }
+  #model:focus-visible { outline-offset: -4px; }
+  .stage-tools { position: absolute; right: 16px; bottom: 16px; display: flex; gap: 5px;
+    align-items: center; padding: 5px; border: 1px solid #ffffff25; border-radius: 10px; background: #151b23e8; }
+  .stage-tools button { background: transparent; border: 1px solid transparent; border-radius: 6px; min-width: 34px; min-height: 34px; }
+  .stage-tools button:hover, .stage-tools button[aria-pressed="true"] { background: #34404d; border-color: #55616e; }
+  .zoom { min-width: 43px; text-align: center; color: #c6ced6; font: 12px ui-monospace, monospace; }
+  .hint { position: absolute; bottom: 19px; left: 19px; color: #e5eaf0; font-size: 12px;
+    pointer-events: none; margin: 0; text-shadow: 0 1px 6px #141923; }
+  .touch-hint { display: none; }
+  aside { padding: 21px 18px; border-left: 1px solid var(--line); background: #1a1f25; min-width: 0; }
+  h2 { font-size: 13px; margin: 0 0 10px; color: #d9dfe6; font-weight: 600; letter-spacing: .06em; }
+  .views { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .views button { text-align: left; background: #242b33; border: 1px solid #36404a; padding: 6px 9px;
+    border-radius: 6px; white-space: nowrap; font-size: 13px; min-height: 37px; }
+  .views button:first-child { grid-column: 1 / -1; }
+  .views button:hover { background: #323b46; }
+  .views button[aria-pressed="true"] { border-color: #a78e62; background: #373129; color: #f5d7a5; }
+  .scene-switch { display: flex; flex-wrap: wrap; gap: 5px; margin: 0 0 17px; }
+  .scene-switch button { flex: 1; min-height: 34px; padding: 4px 7px; background: #222932; border: 1px solid #36404a;
+    border-radius: 6px; white-space: nowrap; font-size: 12px; }
+  .scene-switch button[aria-pressed="true"] { border-color: #a78e62; background: #373129; color: #f5d7a5; }
+  [hidden] { display: none !important; }
+  figure { margin: 22px 0 0; }
+  figure img { width: 100%; aspect-ratio: 1 / .95; display: block; object-fit: cover; border-radius: 7px; background: #262e37; }
+  figure img[data-engraving] { aspect-ratio: auto; height: auto; }
+  figcaption { margin-top: 7px; font-size: 12px; color: var(--muted); }
+  footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 7px 24px; padding-top: 12px;
+    color: var(--muted); font-size: 12px; }
+  footer a { color: var(--accent); text-underline-offset: .2em; }
+  #failure { position: absolute; top: 38%; left: 10%; right: 10%; text-align: center; }
+  @media (pointer: coarse) { .touch-hint { display: inline; } .mouse-hint { display: none; } }
+  @media (max-width: 720px) {
+    header { padding-top: 19px; }
+    .header-note { display: none; }
+    .workspace { display: block; margin-top: 13px; }
+    .stage { min-height: 0; height: clamp(340px, 68svh, 660px); }
+    aside { border-left: 0; border-top: 1px solid var(--line); display: grid; grid-template-columns: 1fr 1fr; gap: 14px; padding: 14px; }
+    figure { margin: 0; }
+    .stage-tools { right: 10px; bottom: 10px; }
+    .hint { left: 12px; bottom: 64px; }
+  }
+</style>
+<script defer src="dawnpro2-model.js"></script>
+<script defer src="dawnpro2-cable.js"></script>
+<script defer src="dawnpro2-finish.js"></script>
+<script defer src="dawnpro2-viewer.js"></script>
+</head>
+<body>
+<main>
+  <header>
+    <div><p class="subtitle">MOONDROP DAWN PRO 2</p><h1>破晓二式</h1></div>
+    <p class="header-note">3D 外观还原</p>
+  </header>
+  <div class="workspace">
+    <section class="stage" aria-label="3D 模型查看器" data-light="dark">
+      <canvas id="model" tabindex="0" aria-label="破晓二式模型，方向键旋转，加减键缩放，Home 重置"></canvas>
+      <p id="failure" hidden>当前浏览器无法启动 3D 渲染。请使用支持 WebGL 的浏览器，或下载模型查看。</p>
+      <p class="hint"><span class="mouse-hint">拖动旋转 · 滚轮缩放</span><span class="touch-hint">单指旋转 · 双指缩放</span></p>
+      <div class="stage-tools" aria-label="查看工具">
+        <button type="button" data-zoom="1.14" aria-label="缩小">−</button>
+        <output id="zoom" class="zoom" aria-label="缩放比例">100%</output>
+        <button type="button" data-zoom=".88" aria-label="放大">+</button>
+        <button type="button" id="light" aria-pressed="false">掠射光</button>
+        <button type="button" id="reset">重置</button>
+      </div>
+    </section>
+    <aside>
+      <div>
+        <h2>模型</h2>
+        <div class="scene-switch" aria-label="模型选择">
+          <button type="button" data-scene="dac" aria-pressed="true">机身</button>
+          <button type="button" data-scene="cable" aria-pressed="false">C2C 线</button>
+          <button type="button" data-scene="connected" aria-pressed="false">连接展示</button>
+        </div>
+        <h2>查看角度</h2>
+        <div class="views" data-views-for="dac">
+          <button type="button" data-view="overview" aria-pressed="true">外观总览</button>
+          <button type="button" data-view="audio" aria-pressed="false">耳机口</button>
+          <button type="button" data-view="usb" aria-pressed="false">USB-C</button>
+          <button type="button" data-view="buttons" aria-pressed="false">侧键</button>
+          <button type="button" data-view="back" aria-pressed="false">背面</button>
+          <button type="button" data-view="finish" aria-pressed="false">铝壳特写</button>
+          <button type="button" data-view="engraving" aria-pressed="false">刻字特写</button>
+        </div>
+        <div class="views" data-views-for="cable" hidden>
+          <button type="button" data-view="cable" aria-pressed="false">线材全览</button>
+          <button type="button" data-view="plug" aria-pressed="false">公头特写</button>
+          <button type="button" data-view="plugFace" aria-pressed="false">插头正面</button>
+          <button type="button" data-view="jacket" aria-pressed="false">扁线与护套</button>
+        </div>
+        <div class="views" data-views-for="connected" hidden>
+          <button type="button" data-view="connected" aria-pressed="false">连接全览</button>
+          <button type="button" data-view="connection" aria-pressed="false">连接处</button>
+        </div>
+      </div>
+      <figure hidden>
+        <h2>实拍对照</h2>
+        <img id="reference" alt="铝壳、开孔和侧边刻字">
+        <figcaption id="reference-caption">铝壳、开孔和侧边刻字</figcaption>
+      </figure>
+    </aside>
+  </div>
+  <footer>
+    <span id="model-note">外壳 42.5 × 23.2 × 11.4 mm · 孔位、接口深度和刻字依据照片估计</span>
+    <span><a href="dawnpro2_realistic.glb" download>机身 GLB</a> · <a href="dawnpro2_c2c.glb" download>线材 GLB</a></span>
+  </footer>
+</main>
+</body>
+</html>

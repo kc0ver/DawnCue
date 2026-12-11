@@ -1,0 +1,13 @@
+# Local reference photos and early modeling drafts
+/素材/
+/contact.jpg
+/dawnpro2_concept.*
+
+# Program builds and scratch files
+/out/
+/dist/
+/设备弹窗/*.exe
+/设备弹窗/.review-*/
+/设备弹窗/.render-turntable.html
+/设备弹窗/.turntable-frames.json
+__pycache__/
