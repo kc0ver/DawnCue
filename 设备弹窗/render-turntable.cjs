@@ -1,4 +1,4 @@
-// Render the existing WebGL model into frames for the native tray app's video.
+// Render the existing WebGL model into frames for the native tray app.
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');

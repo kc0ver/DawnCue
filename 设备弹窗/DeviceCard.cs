@@ -30,10 +30,13 @@ internal sealed class DeviceCard : Window
     private const string StatusBrush = "Cue.Status";
     private const string ButtonBrush = "Cue.Button";
     private const string HoverBrush = "Cue.Hover";
-    private readonly Image poster;
+    private readonly bool preview;
+    private readonly TextBlock status;
+    private readonly Image modelImage;
+    private readonly Grid stage;
+    private Image wrench;
     private readonly TurntablePlayback playback;
     private readonly DispatcherTimer slideTicker;
-    private readonly DispatcherTimer reveal;
     private readonly DispatcherTimer dismiss;
     private readonly Stopwatch elapsed = new Stopwatch();
     private readonly string corner;
@@ -59,8 +62,10 @@ internal sealed class DeviceCard : Window
     private bool? darkTheme;
     internal bool IsPinned { get; private set; }
 
-    internal DeviceCard(bool preview, string corner, bool keepStill = false, TurntablePlayback playback = null)
+    internal DeviceCard(bool preview, string corner, bool keepStill = false, TurntablePlayback playback = null,
+        UsbMode mode = UsbMode.Normal)
     {
+        this.preview = preview;
         this.corner = corner;
         fromRight = corner.EndsWith("right", StringComparison.Ordinal);
         animate = !keepStill && SystemParameters.ClientAreaAnimation;
@@ -78,7 +83,6 @@ internal sealed class DeviceCard : Window
         Topmost = true;
         UseLayoutRounding = true;
         FontFamily = new FontFamily("Microsoft YaHei UI, Segoe UI");
-        AutomationProperties.SetName(this, preview ? "破晓二式弹窗预览" : "破晓二式已连接");
         var root = new Grid();
         var surface = new Border
         {
@@ -97,7 +101,7 @@ internal sealed class DeviceCard : Window
         subtitle.Margin = new Thickness(0, 56, 0, 0);
         root.Children.Add(subtitle);
 
-        var stage = new Grid
+        stage = new Grid
         {
             Width = 272,
             Height = VisibleMediaHeight,
@@ -106,38 +110,24 @@ internal sealed class DeviceCard : Window
             VerticalAlignment = VerticalAlignment.Top,
             ClipToBounds = true,
         };
-        // Crop the empty top and the baked shadow without resizing the model or video.
+        // Crop the empty top and the baked shadow without resizing the animation frames.
         var media = new Canvas();
         stage.Children.Add(media);
-        poster = new Image
+        modelImage = new Image
         {
             Width = stage.Width,
             Height = MediaHeight,
             Stretch = Stretch.Fill,
             IsHitTestVisible = false,
         };
-        RenderOptions.SetBitmapScalingMode(poster, BitmapScalingMode.HighQuality);
+        RenderOptions.SetBitmapScalingMode(modelImage, BitmapScalingMode.HighQuality);
         AutomationProperties.SetName(stage, "横向缓慢旋转的破晓二式设备模型");
-        if (this.playback != null)
-        {
-            var video = new Image
-            {
-                Width = stage.Width,
-                Height = MediaHeight,
-                Source = this.playback.Picture,
-                Stretch = Stretch.Fill,
-                IsHitTestVisible = false,
-            };
-            Canvas.SetTop(video, -CropTop);
-            media.Children.Add(video);
-        }
-        Canvas.SetTop(poster, -CropTop);
-        media.Children.Add(poster);
+        Canvas.SetTop(modelImage, -CropTop);
+        media.Children.Add(modelImage);
         root.Children.Add(stage);
 
-        var status = new TextBlock
+        status = new TextBlock
         {
-            Text = "已连接",
             FontSize = 13,
             FontWeight = FontWeights.SemiBold,
             VerticalAlignment = VerticalAlignment.Bottom,
@@ -163,18 +153,6 @@ internal sealed class DeviceCard : Window
 
         slideTicker = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(15) };
         slideTicker.Tick += delegate { MoveSlide(); };
-        reveal = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(16) };
-        reveal.Tick += delegate
-        {
-            if (this.playback.HasFailed)
-            {
-                reveal.Stop();
-                return;
-            }
-            if (!this.playback.IsMoving) return;
-            poster.Visibility = Visibility.Hidden;
-            reveal.Stop();
-        };
         dismiss = new DispatcherTimer { Interval = TimeSpan.FromSeconds(preview ? 22 : 10) };
         dismiss.Tick += delegate { if (!IsPinned) Close(); };
         AddHandler(Mouse.PreviewMouseDownEvent, new MouseButtonEventHandler(KeepOpen), true);
@@ -189,9 +167,12 @@ internal sealed class DeviceCard : Window
         Closed += delegate
         {
             slideTicker.Stop();
-            reveal.Stop();
             dismiss.Stop();
-            if (this.playback != null) this.playback.Reset();
+            if (this.playback != null)
+            {
+                this.playback.FrameChanged -= ShowFrame;
+                this.playback.Reset();
+            }
         };
         SourceInitialized += delegate
         {
@@ -199,13 +180,36 @@ internal sealed class DeviceCard : Window
             if (source != null) source.AddHook(OnWindowMessage);
             Place();
         };
+        SetMode(mode);
         ApplyTheme(SystemTheme.IsDark());
+        if (this.playback != null) this.playback.FrameChanged += ShowFrame;
+    }
+
+    internal void SetMode(UsbMode mode)
+    {
+        bool diagnostic = mode == UsbMode.Diagnostic;
+        string connectionStatus = diagnostic ? "已连接 - 诊断模式" : "已连接";
+        if (status.Text == connectionStatus) return;
+        status.Text = connectionStatus;
+        string accessibleStatus = preview && !diagnostic ? "弹窗预览" : connectionStatus;
+        AutomationProperties.SetName(this, "破晓二式" + accessibleStatus);
+        if (diagnostic && wrench == null)
+        {
+            wrench = DiagnosticWrench.Create();
+            stage.Children.Add(wrench);
+        }
+        if (wrench != null) wrench.Visibility = diagnostic ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void KeepOpen(object sender, MouseButtonEventArgs args)
     {
         IsPinned = true;
         dismiss.Stop();
+    }
+
+    private void ShowFrame(BitmapSource frame)
+    {
+        modelImage.Source = frame;
     }
 
     internal void ApplyTheme(bool dark)
@@ -219,11 +223,8 @@ internal sealed class DeviceCard : Window
         Resources[StatusBrush] = dark ? Brush(244, 246, 250) : Brushes.Black;
         Resources[ButtonBrush] = dark ? Brush(47, 52, 62) : Brush(237, 241, 246);
         Resources[HoverBrush] = dark ? Brush(61, 69, 82) : Brush(220, 229, 237);
-        poster.Source = LoadPoster(dark);
-        poster.Visibility = Visibility.Visible;
-        if (playback == null) return;
-        playback.Prepare(dark);
-        if (settled) reveal.Start();
+        modelImage.Source = LoadPoster(dark);
+        if (playback != null) playback.Prepare(dark);
     }
 
     private static SolidColorBrush Brush(byte r, byte g, byte b)
@@ -399,11 +400,7 @@ internal sealed class DeviceCard : Window
         MoveWindow(Lerp(startX, restingX, approach), Lerp(restingY + VerticalOffset(), restingY, approach));
         if (!settled) return;
         slideTicker.Stop();
-        if (playback != null)
-        {
-            playback.Play();
-            reveal.Start();
-        }
+        if (playback != null) playback.Play();
     }
 
     protected override void OnClosing(CancelEventArgs args)
@@ -416,7 +413,6 @@ internal sealed class DeviceCard : Window
         exitX = windowX;
         exitY = windowY;
         dismiss.Stop();
-        reveal.Stop();
         BeginSlide();
     }
 

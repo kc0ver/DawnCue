@@ -84,14 +84,39 @@ internal static class DawnConnect
             && initiallyConnected.Accept(true) && !initiallyConnected.Accept(true);
         var initiallyDisconnected = new UsbConnection();
         bool firstInsert = !initiallyDisconnected.Accept(false) && initiallyDisconnected.Accept(true);
-        bool exactMatch = UsbMonitor.Matches(@"USB\VID_35D8&PID_011D\SERIAL")
-            && UsbMonitor.Matches(@"usb\vid_35d8&pid_011d&mi_01\USB")
-            && !UsbMonitor.Matches(@"USB\VID_35D8&PID_011E\OTHER")
-            && !UsbMonitor.Matches(@"USB\VID_35D8&PID_011D1\OTHER");
-        if (!(baseline && suppress && flap && reconnect && firstInsert && exactMatch))
+        var normal = new UsbDevices { Normal = @"USB\VID_35D8&PID_011D\SERIAL" };
+        var diagnostic = new UsbDevices { Diagnostic = @"USB\VID_0666&PID_0888\00000" };
+        var disconnected = new UsbDevices();
+        bool exactMatch = UsbMonitor.Identify(normal.Normal) == UsbMode.Normal
+            && UsbMonitor.Identify(@"usb\vid_35d8&pid_011d&mi_01\USB") == UsbMode.Normal
+            && UsbMonitor.Identify(@"USB\VID_35D8&PID_011D1\OTHER") == null
+            && UsbMonitor.Identify(diagnostic.Diagnostic) == UsbMode.Diagnostic
+            && UsbMonitor.Identify(@"usb\vid_0666&pid_0888&mi_00\USB") == UsbMode.Diagnostic
+            && UsbMonitor.Identify(@"USB\VID_0666&PID_08880\OTHER") == null
+            && UsbMonitor.Identify(@"HID\VID_0666&PID_0888\CHILD") == null;
+        var directDiagnostic = new UsbConnections();
+        bool diagnosticInsert = directDiagnostic.Accept(disconnected) == null
+            && directDiagnostic.Accept(diagnostic) == UsbMode.Diagnostic
+            && directDiagnostic.Accept(diagnostic) == null;
+        var diagnosticAtStartup = new UsbConnections();
+        bool diagnosticBaseline = diagnosticAtStartup.Accept(diagnostic) == null
+            && diagnosticAtStartup.Accept(disconnected) == null
+            && diagnosticAtStartup.Accept(diagnostic) == null
+            && diagnosticAtStartup.Accept(disconnected) == null
+            && diagnosticAtStartup.Accept(disconnected) == null
+            && diagnosticAtStartup.Accept(diagnostic) == UsbMode.Diagnostic;
+        var transition = new UsbConnections();
+        bool modeSwitch = transition.Accept(normal) == null
+            && transition.Accept(diagnostic) == UsbMode.Diagnostic
+            && transition.Accept(diagnostic) == null
+            && transition.Accept(normal) == UsbMode.Normal;
+        if (!(baseline && suppress && flap && reconnect && firstInsert && exactMatch
+            && diagnosticInsert && diagnosticBaseline && modeSwitch))
             throw new InvalidOperationException("USB event state verification failed.");
-        return "Device: " + (UsbMonitor.FindConnected() ?? "not connected")
-            + Environment.NewLine + "Verified: exact match, baseline, insertion, deduplication and reconnection."
+        UsbDevices connected = UsbMonitor.FindConnected();
+        return "Normal mode: " + (connected.Normal ?? "not connected")
+            + Environment.NewLine + "Diagnostic mode: " + (connected.Diagnostic ?? "not connected")
+            + Environment.NewLine + "Verified both modes: exact match, baseline, insertion, deduplication, reconnection and mode switching."
             + Environment.NewLine + "Login startup: " + StartupEnabled();
     }
 
@@ -174,7 +199,7 @@ internal static class DawnConnect
     private sealed class TrayHost : IDisposable
     {
         private readonly Application app;
-        private readonly UsbConnection connection = new UsbConnection();
+        private readonly UsbConnections connections = new UsbConnections();
         private readonly Forms.NotifyIcon icon;
         private readonly Forms.ContextMenuStrip menu;
         private readonly Forms.ToolStripMenuItem startup;
@@ -184,6 +209,7 @@ internal static class DawnConnect
         private readonly TurntablePlayback playback = new TurntablePlayback();
         private DeviceCard current;
         private bool? pendingPreview;
+        private UsbMode pendingMode;
         private bool checking;
         private bool exiting;
         private string corner = ReadCorner();
@@ -248,7 +274,7 @@ internal static class DawnConnect
                 Width = 0, Height = 0, WindowStyle = unchecked((int)0x80000000),
             });
             changeWindow.AddHook(OnNativeMessage);
-            poll = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1500) };
+            poll = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
             poll.Tick += delegate { RefreshTheme(); Scan(); };
             poll.Start();
             app.Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(Scan));
@@ -284,34 +310,42 @@ internal static class DawnConnect
             checking = true;
             try
             {
-                string device = await Task.Run(new Func<string>(UsbMonitor.FindConnected));
-                if (!exiting && connection.Accept(device != null)) ShowCard(false);
+                UsbDevices devices = await Task.Run(new Func<UsbDevices>(UsbMonitor.FindConnected));
+                if (exiting) return;
+                UsbMode? arrival = connections.Accept(devices);
+                if (arrival.HasValue) ShowCard(false, arrival.Value);
             }
             catch (Exception e) { Trace.WriteLine(e); }
             finally { checking = false; }
         }
 
-        internal void ShowCard(bool preview)
+        internal void ShowCard(bool preview, UsbMode mode = UsbMode.Normal)
         {
             if (exiting) return;
             if (current != null)
             {
-                if (current.IsPinned && !preview) return;
+                if (current.IsPinned && !preview)
+                {
+                    current.SetMode(mode);
+                    return;
+                }
                 pendingPreview = preview;
+                pendingMode = mode;
                 current.Close();
                 return;
             }
             try
             {
-                var card = new DeviceCard(preview, corner, playback: playback);
+                var card = new DeviceCard(preview, corner, playback: playback, mode: mode);
                 current = card;
                 card.Closed += delegate
                 {
                     current = null;
                     bool? next = pendingPreview;
+                    UsbMode nextMode = pendingMode;
                     pendingPreview = null;
                     if (exiting) app.Dispatcher.BeginInvoke(new Action(app.Shutdown));
-                    else if (next.HasValue) app.Dispatcher.BeginInvoke(new Action(() => ShowCard(next.Value)));
+                    else if (next.HasValue) app.Dispatcher.BeginInvoke(new Action(() => ShowCard(next.Value, nextMode)));
                 };
                 card.Show();
             }

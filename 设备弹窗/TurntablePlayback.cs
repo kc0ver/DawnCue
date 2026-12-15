@@ -1,130 +1,151 @@
 using System;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
-using System.Windows;
-using System.Windows.Media;
+using System.IO.Compression;
+using System.Threading.Tasks;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 
 internal sealed class TurntablePlayback : IDisposable
 {
-    private readonly VideoDrawing drawing = new VideoDrawing { Rect = new Rect(0, 0, 544, 410) };
-    private readonly DispatcherTimer primeTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(25) };
-    private readonly Stopwatch priming = new Stopwatch();
-    private MediaPlayer player;
-    private bool? darkTheme;
-    private bool opened;
-    private bool active;
-    private bool disposed;
-    private TimeSpan playbackOrigin;
-
-    internal ImageSource Picture { get; private set; }
-    internal bool HasFailed { get; private set; }
-    internal bool IsMoving
+    private const int FramesPerSecond = 30;
+    private const int FrameCount = 18 * FramesPerSecond;
+    private const int BatchSize = 12;
+    private readonly DispatcherTimer timer = new DispatcherTimer(DispatcherPriority.Render)
     {
-        get { return active && opened && !HasFailed && player.Position >= playbackOrigin + TimeSpan.FromMilliseconds(24); }
-    }
+        Interval = TimeSpan.FromMilliseconds(15),
+    };
+    private readonly Stopwatch clock = new Stopwatch();
+    private bool? darkTheme;
+    private bool active;
+    private int clockOrigin;
+    private int firstFrame;
+    private int shownFrame;
+    private BitmapSource[] frames;
+    private Task<BitmapSource[]> pending;
+
+    internal event Action<BitmapSource> FrameChanged;
 
     internal TurntablePlayback()
     {
-        Picture = new DrawingImage(drawing);
-        primeTimer.Tick += delegate
-        {
-            // Decode a few frames once, then park the decoder on the engraved side.
-            if (player.Position < TimeSpan.FromMilliseconds(85) && priming.ElapsedMilliseconds < 1800) return;
-            primeTimer.Stop();
-            if (!active) Park();
-        };
+        timer.Tick += delegate { Advance(); };
     }
 
     internal void Prepare(bool dark)
     {
-        if (disposed || darkTheme == dark) return;
+        if (darkTheme == dark) return;
         darkTheme = dark;
-        // The two clips have identical timing, so an open card can retain its angle.
-        if (active && opened && !HasFailed)
-        {
-            playbackOrigin = player.Position;
-            if (player.NaturalDuration.HasTimeSpan &&
-                player.NaturalDuration.TimeSpan - playbackOrigin < TimeSpan.FromMilliseconds(100))
-                playbackOrigin = TimeSpan.Zero;
-        }
-        primeTimer.Stop();
-        if (player != null) player.Close();
-        opened = false;
-        HasFailed = false;
-        var next = new MediaPlayer { IsMuted = true, Volume = 0, ScrubbingEnabled = true };
-        player = next;
-        drawing.Player = next;
-        next.MediaOpened += delegate
-        {
-            if (disposed || player != next) return;
-            opened = true;
-            if (active && playbackOrigin > TimeSpan.Zero) next.Position = playbackOrigin;
-            next.Play();
-            if (!active)
-            {
-                priming.Restart();
-                primeTimer.Start();
-            }
-        };
-        next.MediaFailed += delegate(object sender, ExceptionEventArgs args)
-        {
-            if (disposed || player != next) return;
-            Trace.WriteLine(args.ErrorException);
-            HasFailed = true;
-            primeTimer.Stop();
-        };
-        next.MediaEnded += delegate
-        {
-            if (disposed || player != next || !active) return;
-            playbackOrigin = TimeSpan.Zero;
-            next.Position = TimeSpan.Zero;
-            next.Play();
-        };
-        try
-        {
-            string name = dark ? "dawn-turntable-dark.mp4" : "dawn-turntable.mp4";
-            next.Open(new Uri(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, name)));
-        }
-        catch (Exception e)
-        {
-            Trace.WriteLine(e);
-            HasFailed = true;
-        }
+        // The light and dark sequences use the same angles.
+        Seek(active ? shownFrame % FrameCount : 0);
+        if (active) timer.Start();
+    }
+
+    private void Seek(int frame)
+    {
+        clock.Reset();
+        shownFrame = frame;
+        // The card already shows a lossless image of frame zero.
+        firstFrame = frame == 0 ? 1 : frame;
+        frames = null;
+        QueueFrames(firstFrame);
     }
 
     internal void Play()
     {
-        if (disposed || HasFailed || active || player == null) return;
+        if (pending == null || active) return;
         active = true;
-        if (!opened) return;
-        if (primeTimer.IsEnabled)
-        {
-            primeTimer.Stop();
-            player.Position = TimeSpan.Zero;
-        }
-        player.Play();
+        timer.Start();
     }
 
     internal void Reset()
     {
         if (!active) return;
         active = false;
-        playbackOrigin = TimeSpan.Zero;
-        if (opened && !HasFailed && !disposed) Park();
+        timer.Stop();
+        Seek(0);
     }
 
-    private void Park()
+    private void Advance()
     {
-        player.Pause();
-        player.Position = TimeSpan.Zero;
+        int desired = clock.IsRunning
+            ? clockOrigin + (int)(clock.ElapsedMilliseconds * FramesPerSecond / 1000)
+            : (frames == null ? firstFrame : firstFrame + BatchSize);
+        bool needsBatch = frames == null || desired >= firstFrame + BatchSize;
+        if (needsBatch)
+        {
+            if (!pending.IsCompleted)
+            {
+                // Keep the current image and resume from the next frame when it is ready.
+                clock.Reset();
+                return;
+            }
+            if (frames != null) firstFrame += BatchSize;
+            frames = pending.Result;
+            if (frames == null)
+            {
+                timer.Stop();
+                return;
+            }
+            QueueFrames(firstFrame + BatchSize);
+            if (!clock.IsRunning || desired >= firstFrame + BatchSize)
+            {
+                clockOrigin = desired = firstFrame;
+                clock.Restart();
+            }
+        }
+        if (desired == shownFrame && !needsBatch) return;
+        shownFrame = desired;
+        if (FrameChanged != null) FrameChanged(frames[desired - firstFrame]);
+    }
+
+    private void QueueFrames(int start)
+    {
+        string name = darkTheme == true ? "dawn-turntable-dark.zip" : "dawn-turntable.zip";
+        string path = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, name);
+        pending = Task.Run(() => ReadFrames(path, start));
+    }
+
+    private static BitmapSource[] ReadFrames(string path, int start)
+    {
+        try
+        {
+            using (var file = File.OpenRead(path))
+            using (var archive = new ZipArchive(file, ZipArchiveMode.Read))
+            {
+                var batch = new BitmapSource[BatchSize];
+                for (int i = 0; i < batch.Length; i++)
+                {
+                    string name = ((start + i) % FrameCount).ToString("D3", CultureInfo.InvariantCulture) + ".jpg";
+                    var entry = archive.GetEntry(name);
+                    if (entry == null) throw new InvalidDataException("Missing turntable frame " + name);
+                    using (var stream = entry.Open())
+                    using (var encoded = new MemoryStream())
+                    {
+                        // The WPF decoder needs a seekable stream.
+                        stream.CopyTo(encoded);
+                        encoded.Position = 0;
+                        var bitmap = new BitmapImage();
+                        bitmap.BeginInit();
+                        bitmap.CacheOption = BitmapCacheOption.OnLoad;
+                        bitmap.StreamSource = encoded;
+                        bitmap.EndInit();
+                        bitmap.Freeze();
+                        batch[i] = bitmap;
+                    }
+                }
+                return batch;
+            }
+        }
+        catch (Exception error)
+        {
+            Trace.WriteLine(error);
+            return null;
+        }
     }
 
     public void Dispose()
     {
-        disposed = true;
-        active = false;
-        primeTimer.Stop();
-        if (player != null) player.Close();
+        timer.Stop();
     }
 }

@@ -1,12 +1,10 @@
 from base64 import b64decode
 from io import BytesIO
 import json
-import os
 from pathlib import Path
-import subprocess
 import sys
+from zipfile import ZipFile
 
-from imageio_ffmpeg import get_ffmpeg_exe
 import numpy as np
 from PIL import Image, ImageDraw
 
@@ -35,21 +33,9 @@ def make_background(surface, halo, shadow):
     return Image.fromarray(np.rint(color).astype(np.uint8), "RGB").convert("RGBA")
 
 
-codec = os.environ.get("DAWN_VIDEO_ENCODER", "libx264")
-quality = ["-rate_control", "quality", "-quality", "95"] if codec == "h264_mf" else ["-preset", "medium", "-crf", "14"]
-command = [
-    get_ffmpeg_exe(), "-hide_banner", "-loglevel", "error", "-y",
-    "-f", "rawvideo", "-pix_fmt", "rgb24", "-s:v", f"{width}x{height}",
-    "-framerate", str(fps), "-i", "-", "-an", "-vf", "scale=out_color_matrix=bt709",
-    "-c:v", codec, *quality, "-pix_fmt", "yuv420p",
-    "-colorspace", "bt709", "-color_trc", "bt709", "-color_primaries", "bt709",
-    "-movflags", "+faststart",
-]
-
-
 def encode(suffix, surface, halo, shadow):
     background = make_background(surface, halo, shadow)
-    with subprocess.Popen(command + [str(output / f"dawn-turntable{suffix}.mp4")], stdin=subprocess.PIPE) as encoder:
+    with ZipFile(output / f"dawn-turntable{suffix}.zip", "w") as archive:
         for i, frame in enumerate(frames):
             image = Image.open(BytesIO(b64decode(frame))).convert("RGBA")
             assert image.size == (width, height)
@@ -58,10 +44,9 @@ def encode(suffix, surface, halo, shadow):
             canvas = Image.alpha_composite(background, image).convert("RGB")
             if i == 0:
                 canvas.save(output / f"dawn-turntable-poster{suffix}.png")
-            encoder.stdin.write(canvas.tobytes())
-        encoder.stdin.close()
-        if encoder.wait() != 0:
-            raise RuntimeError(f"H.264 encoding failed for {suffix or 'light'}")
+            with BytesIO() as encoded:
+                canvas.save(encoded, "JPEG", quality=91, subsampling=0, optimize=True)
+                archive.writestr(f"{i:03}.jpg", encoded.getvalue())
 
 
 encode("", [252, 253, 255], [227, 239, 246], [42, 58, 73])
